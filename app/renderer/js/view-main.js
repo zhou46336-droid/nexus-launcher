@@ -261,6 +261,21 @@
     return st.bgMode === 'live' ? (Number(st.liveFps) || 60) : 0;
   }
 
+  // 显示器每次刷新的间隔（毫秒），从动画时的实际帧间隔里估出来；还没测到时当 60Hz
+  let vsyncMs = 1000 / 60;
+  let vsyncSeen = false;
+  function noteVsync(d) {
+    if (!(d > 2 && d < 40)) return;
+    if (!vsyncSeen) { vsyncMs = d; vsyncSeen = true; return; }
+    if (d > vsyncMs * 1.5) return; // 偶尔掉帧的间隔不算
+    vsyncMs = vsyncMs * 0.8 + d * 0.2;
+  }
+  // 每隔几次刷新画一帧：比如 60Hz 屏设 30 帧就是每 2 次画 1 次；设的帧数比屏幕还高就每次都画
+  function strideFor(fps) {
+    if (!fps) return 1;
+    return Math.max(1, Math.round(1000 / fps / vsyncMs));
+  }
+
   // 缓动曲线 cubic-bezier(0.2, 0.8, 0.2, 1)：先快后慢。输入时间进度 0~1，输出位置进度 0~1
   function easeOut(t) {
     const x1 = 0.2, y1 = 0.8, x2 = 0.2, y2 = 1;
@@ -309,7 +324,6 @@
     // 平移距离 = 网格宽度 + 两侧留白，保证旧页完全滑出面板
     const dist = r.width + 48;
     const fps = pageFps();
-    const minGap = fps ? 1000 / fps - 2 : 0; // 留 2ms 余量，免得因为计时误差多跳一帧
 
     // 把动画画到进度 k（0~1）
     function draw(k) {
@@ -327,14 +341,18 @@
     newGrid.classList.add('paging');
     draw(0);
     const t0 = performance.now();
-    let last = t0;
+    let prev = t0, n = 0;
     const cur = pageAnim = { ghost: oldGrid, grid: newGrid, raf: 0 };
     const step = (now) => {
       if (pageAnim !== cur) return;
       const k = Math.min(1, (now - t0) / duration);
       if (k >= 1) { stopPageAnim(); return; }
-      // 离上一帧还不到设定的间隔就跳过这一帧，实现限帧
-      if (now - last >= minGap) { last = now; draw(k); }
+      noteVsync(now - prev);
+      prev = now;
+      // 限帧：每隔固定几次屏幕刷新画一帧，保证帧与帧的间隔一样长。
+      // 不按毫秒卡间隔，因为设定帧数和显示器刷新率不成整数倍时（比如 144Hz 屏设 120 帧），
+      // 那样会一会儿隔一次刷新、一会儿隔两次，看起来反而一顿一顿的。
+      if (++n % strideFor(fps) === 0) draw(k);
       cur.raf = requestAnimationFrame(step);
     };
     cur.raf = requestAnimationFrame(step);
