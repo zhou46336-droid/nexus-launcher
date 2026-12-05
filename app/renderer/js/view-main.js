@@ -239,16 +239,39 @@
      旧页往一边滑出、新页同时从另一边滑入（往后翻向左滑，往前翻向右滑）。
      做法：重画后把旧网格作为“残影”叠回原位置，两者一起平移，结束后删掉残影。
      动画没放完又翻页：直接结束上一段，从当前页开始新动画，不排队。
-     系统开了“减少动画”时只做淡入淡出，不平移。 */
+     系统开了“减少动画”时只做淡入淡出，不平移。
+     帧数和「背景渲染 → 实时渲染」的帧数设置同步（30 / 60 / 120），最高不超过显示器刷新率；
+     用静态截图背景时没有帧数设置，按显示器满帧播放。所以动画由程序按帧数自己推进，不用 el.animate。 */
 
-  let pageAnim = null; // 正在进行的翻页动画：{ ghost, anims }
+  let pageAnim = null; // 正在进行的翻页动画：{ ghost, grid, raf }
 
   function stopPageAnim() {
     if (!pageAnim) return;
-    for (const a of pageAnim.anims) a.cancel();
+    cancelAnimationFrame(pageAnim.raf);
     pageAnim.ghost.remove();
     pageAnim.grid.classList.remove('paging');
+    pageAnim.grid.style.transform = '';
+    pageAnim.grid.style.opacity = '';
     pageAnim = null;
+  }
+
+  // 动画帧数：实时背景开着时用设置里的帧数，否则 0（不限，跟显示器走）
+  function pageFps() {
+    const st = S.data.settings || {};
+    return st.bgMode === 'live' ? (Number(st.liveFps) || 60) : 0;
+  }
+
+  // 缓动曲线 cubic-bezier(0.2, 0.8, 0.2, 1)：先快后慢。输入时间进度 0~1，输出位置进度 0~1
+  function easeOut(t) {
+    const x1 = 0.2, y1 = 0.8, x2 = 0.2, y2 = 1;
+    const bx = (u) => 3 * x1 * u * (1 - u) * (1 - u) + 3 * x2 * u * u * (1 - u) + u * u * u;
+    const by = (u) => 3 * y1 * u * (1 - u) * (1 - u) + 3 * y2 * u * u * (1 - u) + u * u * u;
+    let lo = 0, hi = 1, u = t;
+    for (let i = 0; i < 20; i++) { // 二分求出时间进度 t 对应的曲线参数 u
+      u = (lo + hi) / 2;
+      if (bx(u) < t) lo = u; else hi = u;
+    }
+    return by(u);
   }
 
   // 元素此刻在横向上的实际偏移（动画进行到一半时用）
@@ -260,10 +283,8 @@
 
   // startX：上一段动画没放完时旧页此刻的位置，旧页从这里接着滑走，不会先跳回原位
   function slidePage(oldGrid, newGrid, dir, startX) {
-    if (!oldGrid.getAnimations) return;
     // 上一段动画的残影可能还挂着，先清掉
     stopPageAnim();
-    oldGrid.getAnimations().forEach((a) => a.cancel());
 
     // 残影：放在新网格的位置上，不可点击、读屏跳过
     const box = content.getBoundingClientRect();
@@ -284,22 +305,39 @@
     content.append(oldGrid);
 
     const reduce = reduceMotion();
-    const opt = { duration: reduce ? 150 : 250, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' };
+    const duration = reduce ? 150 : 250;
     // 平移距离 = 网格宽度 + 两侧留白，保证旧页完全滑出面板
     const dist = r.width + 48;
-    const anims = reduce
-      ? [
-        oldGrid.animate([{ opacity: 1 }, { opacity: 0 }], { ...opt, fill: 'forwards' }),
-        newGrid.animate([{ opacity: 0 }, { opacity: 1 }], opt)
-      ]
-      : [
-        oldGrid.animate([{ transform: 'translateX(' + startX + 'px)' }, { transform: 'translateX(' + (-dir * dist) + 'px)' }], { ...opt, fill: 'forwards' }),
-        newGrid.animate([{ transform: 'translateX(' + (dir * dist) + 'px)' }, { transform: 'none' }], opt)
-      ];
+    const fps = pageFps();
+    const minGap = fps ? 1000 / fps - 2 : 0; // 留 2ms 余量，免得因为计时误差多跳一帧
+
+    // 把动画画到进度 k（0~1）
+    function draw(k) {
+      const e = easeOut(k);
+      if (reduce) {
+        oldGrid.style.opacity = String(1 - e);
+        newGrid.style.opacity = String(e);
+      } else {
+        oldGrid.style.transform = 'translateX(' + (startX + (-dir * dist - startX) * e) + 'px)';
+        newGrid.style.transform = 'translateX(' + (dir * dist * (1 - e)) + 'px)';
+      }
+    }
+
     // paging 类让新旧两页各自单独成层（will-change），平移时只挪图层、不重画图标
     newGrid.classList.add('paging');
-    const cur = pageAnim = { ghost: oldGrid, grid: newGrid, anims };
-    anims[0].finished.then(() => { if (pageAnim === cur) stopPageAnim(); }, () => {});
+    draw(0);
+    const t0 = performance.now();
+    let last = t0;
+    const cur = pageAnim = { ghost: oldGrid, grid: newGrid, raf: 0 };
+    const step = (now) => {
+      if (pageAnim !== cur) return;
+      const k = Math.min(1, (now - t0) / duration);
+      if (k >= 1) { stopPageAnim(); return; }
+      // 离上一帧还不到设定的间隔就跳过这一帧，实现限帧
+      if (now - last >= minGap) { last = now; draw(k); }
+      cur.raf = requestAnimationFrame(step);
+    };
+    cur.raf = requestAnimationFrame(step);
   }
 
   function setEdit(v) {
