@@ -122,12 +122,12 @@
     let fpsSeg = null;
     if (live) {
       fpsSeg = h('div', { class: 'seg', role: 'group', 'aria-label': '实时渲染刷新率' });
-      for (const f of st.liveFpsChoices || [30, 60, 120]) {
+      for (const f of st.liveFpsChoices || [30, 60, 120, 240, 300]) {
         const on = f === (st.liveFps || 60);
         fpsSeg.append(h('button', {
           class: 'seg-btn' + (on ? ' on' : ''),
           'aria-pressed': on ? 'true' : 'false',
-          title: f > 60 ? '显示器要 120Hz 或更高才有效果' : null,
+          title: f > 60 ? '显示器要 ' + f + 'Hz 或更高才有效果' + (f > 120 ? '，也更费电脑性能' : '') : null,
           onclick: () => { if (!on) sendSetting('liveFps', f, true); }
         }, String(f)));
       }

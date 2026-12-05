@@ -48,7 +48,7 @@ module.exports = {
   // Windows 10 2004（内部版本 19041）起可以把窗口排除在截图 / 录屏之外：
   // 静态截图时面板可以先显示；实时渲染靠它避免把面板自己录进去
   CAN_EXCLUDE_FROM_CAPTURE: process.platform === 'win32' && Number(String(os.release()).split('.')[2] || 0) >= 19041,
-  LIVE_FPS_CHOICES: [30, 60, 120],
+  LIVE_FPS_CHOICES: [30, 60, 120, 240, 300],
   APP_NAME: 'NexusLauncher',
   AUMID: 'NexusLauncher.MoreApps',
   SHORTCUT_NAME: '更多应用.lnk',

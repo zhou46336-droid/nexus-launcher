@@ -193,9 +193,11 @@ const call = (ch, ...args) => handlers.get(ch)({}, ...args);
   assert.strictEqual(d.settings.bgMode, 'static', 'static background by default');
   assert.strictEqual(typeof d.settings.liveSupported, 'boolean');
   assert.strictEqual(d.settings.liveFps, 60);
-  // 实时渲染刷新率：只认 30 / 60 / 120，其它值退回 60
+  // 实时渲染刷新率：只认 30 / 60 / 120 / 240 / 300，其它值退回 60
   d = await call('settings:set', 'liveFps', 120);
   assert.strictEqual(d.settings.liveFps, 120);
+  d = await call('settings:set', 'liveFps', 300);
+  assert.strictEqual(d.settings.liveFps, 300);
   d = await call('settings:set', 'liveFps', 999);
   assert.strictEqual(d.settings.liveFps, 60, 'unknown fps falls back to 60');
   d = await call('settings:set', 'liveFps', 30);
