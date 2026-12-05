@@ -198,8 +198,18 @@ async function openPanel(page, extra) {
   // 6. 翻页
   await page.locator('.dot').nth(1).click();
   assert.strictEqual(await page.locator('.dot.on').getAttribute('aria-label'), '第 2 页');
+  // 翻页动画：旧页残影滑出，结束后自动删掉，且不算进当前网格
+  assert.strictEqual(await page.locator('.grid-ghost').count(), 1, 'old page slides out');
+  await page.waitForTimeout(400);
+  assert.strictEqual(await page.locator('.grid-ghost').count(), 0, 'ghost removed after slide');
   await page.keyboard.press('PageUp');
   assert.strictEqual(await page.locator('.dot.on').getAttribute('aria-label'), '第 1 页');
+  // 动画没放完又翻页：不会叠出多个残影
+  await page.keyboard.press('PageDown');
+  await page.keyboard.press('PageUp');
+  assert.ok(await page.locator('.grid-ghost').count() <= 1, 'no stacked ghosts');
+  assert.strictEqual(await page.locator('.grid .tile').count(), 24);
+  await page.waitForTimeout(400);
 
   // 7. 添加应用：图标进入时才加载；勾选两个
   await page.click('.head >> text=添加应用');

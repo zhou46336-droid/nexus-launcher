@@ -195,9 +195,69 @@
 
   function goPage(p) {
     if (p < 0 || p >= pageCount() || p === S.page) return false;
+    const dir = p > S.page ? 1 : -1;
+    const oldGrid = S.view === 'main' ? content.querySelector('.grid') : null;
     S.page = p;
     render();
+    if (oldGrid) slidePage(oldGrid, dir);
     return true;
+  }
+
+  /* ---------- 翻页动画 ----------
+     旧页往一边滑出、新页同时从另一边滑入（往后翻向左滑，往前翻向右滑）。
+     做法：重画后把旧网格作为“残影”叠回原位置，两者一起平移，结束后删掉残影。
+     动画没放完又翻页：直接结束上一段，从当前页开始新动画，不排队。
+     系统开了“减少动画”时只做淡入淡出，不平移。 */
+
+  let pageAnim = null; // 正在进行的翻页动画：{ ghost, anims }
+
+  function stopPageAnim() {
+    if (!pageAnim) return;
+    for (const a of pageAnim.anims) a.cancel();
+    pageAnim.ghost.remove();
+    pageAnim = null;
+  }
+
+  function slidePage(oldGrid, dir) {
+    const newGrid = content.querySelector('.grid');
+    // 上一段动画的残影可能还挂在旧网格上，先清掉
+    stopPageAnim();
+    if (!newGrid || !oldGrid.getAnimations) return;
+    oldGrid.getAnimations().forEach((a) => a.cancel());
+
+    // 残影：放在新网格的位置上，不可点击、读屏跳过
+    const box = content.getBoundingClientRect();
+    const r = newGrid.getBoundingClientRect();
+    Object.assign(oldGrid.style, {
+      position: 'absolute',
+      left: (r.left - box.left) + 'px',
+      top: (r.top - box.top) + 'px',
+      width: r.width + 'px',
+      height: r.height + 'px',
+      margin: '0',
+      pointerEvents: 'none'
+    });
+    // 换成 grid-ghost 类：样式不变，但不再被当成“当前网格”（键盘选图标、移除动画都只找 .grid）
+    oldGrid.className = 'grid-ghost';
+    oldGrid.inert = true;
+    oldGrid.setAttribute('aria-hidden', 'true');
+    content.append(oldGrid);
+
+    const reduce = reduceMotion();
+    const opt = { duration: reduce ? 150 : 250, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' };
+    // 平移距离 = 网格宽度 + 两侧留白，保证旧页完全滑出面板
+    const dist = r.width + 48;
+    const anims = reduce
+      ? [
+        oldGrid.animate([{ opacity: 1 }, { opacity: 0 }], { ...opt, fill: 'forwards' }),
+        newGrid.animate([{ opacity: 0 }, { opacity: 1 }], opt)
+      ]
+      : [
+        oldGrid.animate([{ transform: 'none' }, { transform: 'translateX(' + (-dir * dist) + 'px)' }], { ...opt, fill: 'forwards' }),
+        newGrid.animate([{ transform: 'translateX(' + (dir * dist) + 'px)' }, { transform: 'none' }], opt)
+      ];
+    const cur = pageAnim = { ghost: oldGrid, anims };
+    anims[0].finished.then(() => { if (pageAnim === cur) stopPageAnim(); }, () => {});
   }
 
   function setEdit(v) {
