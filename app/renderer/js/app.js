@@ -13,14 +13,21 @@
     if (S.menu && !S.menu.contains(e.target)) NL.closeMenu();
   }, true);
 
-  // 滚轮翻页（一次滚动只翻一页）
+  // 滚轮翻页：滚轮每转一格（约 100 的滚动量）就立刻翻一页，连续转几格就连续翻几页；
+  // 触控板的小幅滚动先累加，攒够一格再翻。停下 200ms 或换方向就重新累计。
+  const WHEEL_STEP = 100;
+  let wheelAcc = 0;
   panel.addEventListener('wheel', (e) => {
     if (S.view !== 'main' || S.menu) return;
-    const d = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
-    if (Math.abs(d) < 8) return;
+    let d = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+    if (!d) return;
+    if (e.deltaMode !== 0) d = Math.sign(d) * WHEEL_STEP; // 按行 / 按页滚动的设备：一次算一格
     const now = Date.now();
-    if (now - S.wheelAt < 350) return;
+    if (now - S.wheelAt > 200 || Math.sign(d) !== Math.sign(wheelAcc)) wheelAcc = 0;
     S.wheelAt = now;
+    wheelAcc += d;
+    if (Math.abs(wheelAcc) < WHEEL_STEP) return;
+    wheelAcc = 0; // 一次事件最多翻一页，滚轮一格的量略多也不会多翻
     NL.goPage(S.page + (d > 0 ? 1 : -1));
   }, { passive: true });
 

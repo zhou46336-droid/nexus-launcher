@@ -293,6 +293,8 @@ kbd {
   margin-top: 8px;
   align-content: start;
 }
+/* 翻页动画期间：两页各自单独成层，只挪图层不重画 */
+.grid.paging, .grid-ghost { will-change: transform; }
 .grid-empty {
   grid-column: 1 / -1;
   grid-row: 1 / 3;

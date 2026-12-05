@@ -210,6 +210,19 @@ async function openPanel(page, extra) {
   assert.ok(await page.locator('.grid-ghost').count() <= 1, 'no stacked ghosts');
   assert.strictEqual(await page.locator('.grid .tile').count(), 24);
   await page.waitForTimeout(400);
+  // 滚轮：每转一格立刻翻一页，连续转不用等
+  await page.mouse.move(420, 380);
+  await page.mouse.wheel(0, 100);
+  await page.waitForTimeout(30);
+  assert.strictEqual(await page.locator('.dot.on').getAttribute('aria-label'), '第 2 页', 'wheel notch flips at once');
+  await page.mouse.wheel(0, -100);
+  await page.waitForTimeout(30);
+  assert.strictEqual(await page.locator('.dot.on').getAttribute('aria-label'), '第 1 页', 'next notch flips without waiting');
+  // 触控板的小幅滚动：攒够一格才翻
+  await page.mouse.wheel(0, 30);
+  await page.waitForTimeout(30);
+  assert.strictEqual(await page.locator('.dot.on').getAttribute('aria-label'), '第 1 页', 'small scroll does not flip');
+  await page.waitForTimeout(400);
 
   // 7. 添加应用：图标进入时才加载；勾选两个
   await page.click('.head >> text=添加应用');

@@ -81,18 +81,7 @@
       h('h2', { text: '全部应用' }),
       h('span', { class: 'count', text: d.loading ? '正在读取开始菜单里的应用…' : d.items.length + ' 个' })));
 
-    const grid = h('div', { class: 'grid' });
-    const slice = d.items.slice(S.page * perPage(), (S.page + 1) * perPage());
-    for (const it of slice) grid.append(tile(it, 52, 'grid'));
-    if (S.edit && S.page === pages - 1 && slice.length < perPage()) {
-      grid.append(h('button', { class: 'tile add-slot', onclick: NL.openAdd },
-        h('span', { class: 'tile-ic', style: 'width:52px;height:52px' }, svg('plus', 22)),
-        h('span', { class: 'name', text: '添加' })));
-    }
-    if (!d.loading && d.items.length === 0) {
-      grid.append(h('div', { class: 'grid-empty', text: '启动台是空的，点右上角「添加应用」把常用软件放进来' }));
-    }
-    frag.append(grid);
+    frag.append(buildGrid());
 
     // 分页圆点（编辑时可以把图标拖到圆点上翻页）
     const dots = h('div', { class: 'dots' });
@@ -120,6 +109,39 @@
     }
     frag.append(dots);
     return frag;
+  }
+
+  // 当前页的图标网格（翻页时只换这一块，不重画整个界面）
+  function buildGrid() {
+    const d = S.data;
+    const pages = pageCount();
+    const grid = h('div', { class: 'grid' });
+    const slice = d.items.slice(S.page * perPage(), (S.page + 1) * perPage());
+    for (const it of slice) grid.append(tile(it, 52, 'grid'));
+    if (S.edit && S.page === pages - 1 && slice.length < perPage()) {
+      grid.append(h('button', { class: 'tile add-slot', onclick: NL.openAdd },
+        h('span', { class: 'tile-ic', style: 'width:52px;height:52px' }, svg('plus', 22)),
+        h('span', { class: 'name', text: '添加' })));
+    }
+    if (!d.loading && d.items.length === 0) {
+      grid.append(h('div', { class: 'grid-empty', text: '启动台是空的，点右上角「添加应用」把常用软件放进来' }));
+    }
+    return grid;
+  }
+
+  // 提前解码相邻两页的图标，翻过去时不用现场解码图片（现场解码会让动画头几帧卡住）
+  const warmed = new Set();
+  function warmNeighbors() {
+    const items = S.data.items || [];
+    for (const p of [S.page - 1, S.page + 1]) {
+      for (const it of items.slice(p * perPage(), (p + 1) * perPage())) {
+        if (p < 0 || !it.icon || warmed.has(it.icon)) continue;
+        warmed.add(it.icon);
+        const img = new Image();
+        img.src = it.icon;
+        if (img.decode) img.decode().catch(() => {});
+      }
+    }
   }
 
   function tile(it, size, where) {
@@ -198,8 +220,18 @@
     const dir = p > S.page ? 1 : -1;
     const oldGrid = S.view === 'main' ? content.querySelector('.grid') : null;
     S.page = p;
-    render();
-    if (oldGrid) slidePage(oldGrid, dir);
+    if (!oldGrid) { render(); return true; }
+    // 上一段动画没放完时，旧页此刻的位置（要在移出页面前读）
+    const startX = currentX(oldGrid);
+    // 只换图标网格和圆点高亮，其它部分不动，翻页时主线程几乎不卡
+    const newGrid = buildGrid();
+    oldGrid.replaceWith(newGrid);
+    content.querySelectorAll('.dots .dot').forEach((dot, i) => {
+      dot.classList.toggle('on', i === p);
+      if (i === p) dot.setAttribute('aria-current', 'page'); else dot.removeAttribute('aria-current');
+    });
+    slidePage(oldGrid, newGrid, dir, startX);
+    warmNeighbors();
     return true;
   }
 
@@ -215,19 +247,27 @@
     if (!pageAnim) return;
     for (const a of pageAnim.anims) a.cancel();
     pageAnim.ghost.remove();
+    pageAnim.grid.classList.remove('paging');
     pageAnim = null;
   }
 
-  function slidePage(oldGrid, dir) {
-    const newGrid = content.querySelector('.grid');
-    // 上一段动画的残影可能还挂在旧网格上，先清掉
+  // 元素此刻在横向上的实际偏移（动画进行到一半时用）
+  function currentX(el) {
+    const t = getComputedStyle(el).transform;
+    if (!t || t === 'none') return 0;
+    return new DOMMatrixReadOnly(t).m41;
+  }
+
+  // startX：上一段动画没放完时旧页此刻的位置，旧页从这里接着滑走，不会先跳回原位
+  function slidePage(oldGrid, newGrid, dir, startX) {
+    if (!oldGrid.getAnimations) return;
+    // 上一段动画的残影可能还挂着，先清掉
     stopPageAnim();
-    if (!newGrid || !oldGrid.getAnimations) return;
     oldGrid.getAnimations().forEach((a) => a.cancel());
 
     // 残影：放在新网格的位置上，不可点击、读屏跳过
     const box = content.getBoundingClientRect();
-    const r = newGrid.getBoundingClientRect();
+    const r = newGrid.getBoundingClientRect(); // 新网格没有动画，这就是它的正常位置
     Object.assign(oldGrid.style, {
       position: 'absolute',
       left: (r.left - box.left) + 'px',
@@ -253,10 +293,12 @@
         newGrid.animate([{ opacity: 0 }, { opacity: 1 }], opt)
       ]
       : [
-        oldGrid.animate([{ transform: 'none' }, { transform: 'translateX(' + (-dir * dist) + 'px)' }], { ...opt, fill: 'forwards' }),
+        oldGrid.animate([{ transform: 'translateX(' + startX + 'px)' }, { transform: 'translateX(' + (-dir * dist) + 'px)' }], { ...opt, fill: 'forwards' }),
         newGrid.animate([{ transform: 'translateX(' + (dir * dist) + 'px)' }, { transform: 'none' }], opt)
       ];
-    const cur = pageAnim = { ghost: oldGrid, anims };
+    // paging 类让新旧两页各自单独成层（will-change），平移时只挪图层、不重画图标
+    newGrid.classList.add('paging');
+    const cur = pageAnim = { ghost: oldGrid, grid: newGrid, anims };
     anims[0].finished.then(() => { if (pageAnim === cur) stopPageAnim(); }, () => {});
   }
 
