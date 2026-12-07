@@ -122,7 +122,8 @@ async function rescanAndReport() {
   return added;
 }
 
-// 开始菜单有变化（装了新软件）时自动重新扫描；Store 应用另外定时检查
+// 开始菜单有变化（装了新软件）时自动重新扫描。
+// Store 应用不在开始菜单里：不再后台定时扫描，打开面板时离上次扫描超过 RESCAN_ON_OPEN_MS 才顺带扫一次（见 window.js）
 function watchStartMenu() {
   const dirs = [
     path.join(process.env.ProgramData || 'C:\\ProgramData', 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
@@ -133,7 +134,6 @@ function watchStartMenu() {
   for (const d of dirs) {
     try { fs.watch(d, { recursive: true }, kick); } catch (e) { log('watch failed: ' + d + ' ' + e.message); }
   }
-  setInterval(runScan, config.RESCAN_INTERVAL_MS);
 }
 
 module.exports = { runScan, rescanAndReport, watchStartMenu };

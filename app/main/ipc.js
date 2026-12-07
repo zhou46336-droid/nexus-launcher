@@ -9,6 +9,7 @@ const scanner = require('./scanner');
 const actions = require('./actions');
 const panel = require('./window');
 const system = require('./system');
+const perf = require('./perf');
 const { exportHdIcon } = require('./export-icon');
 const { diag } = require('./log');
 
@@ -28,6 +29,7 @@ function setSetting(key, value) {
     case 'textHalo': s.textHalo = !!value; break;
     case 'glassStrength': s.glassStrength = Math.round(num(value, 0, 60)); break;
     case 'bgMode': s.bgMode = value === 'live' ? 'live' : 'static'; panel.applyBgMode(); break;
+    case 'perfMode': s.perfMode = perf.MODES.includes(str(value)) ? str(value) : 'auto'; panel.applyBgMode(); break;
     case 'liveFps': s.liveFps = config.LIVE_FPS_CHOICES.includes(Number(value)) ? Number(value) : 60; break;
     case 'reset': Object.assign(s, config.DEFAULT_LOOK); panel.applyBgMode(); break;
     default: return;

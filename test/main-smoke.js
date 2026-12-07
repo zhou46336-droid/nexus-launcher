@@ -67,6 +67,9 @@ const fakeElectron = {
     on(ev, fn) { this.handlers[ev] = fn; },
     quit() {}, exit() {}, relaunch() {},
     setLoginItemSettings(o) { this.login = o; },
+    commandLine: { switches: {}, appendSwitch(k, v) { this.switches[k] = v; } },
+    getGPUInfo: async () => ({ gpuDevice: [{ active: true, vendorId: 0x8086, deviceId: 1 }] }),
+    getGPUFeatureStatus: () => ({ gpu_compositing: 'enabled' }),
     getFileIcon: async () => new FakeImage()
   },
   BrowserWindow: FakeWindow,
@@ -87,6 +90,7 @@ const fakeElectron = {
     openPath: async () => '', openExternal: async () => {}, showItemInFolder() {},
     readShortcutLink: () => ({}), writeShortcutLink: () => true
   },
+  powerMonitor: { battery: false, handlers: {}, isOnBatteryPower() { return this.battery; }, on(ev, fn) { this.handlers[ev] = fn; } },
   dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
   desktopCapturer: { getSources: async () => [] }
 };
@@ -216,9 +220,47 @@ const call = (ch, ...args) => handlers.get(ch)({}, ...args);
   assert.strictEqual(d.settings.blur, 14);
   assert.strictEqual(d.settings.panelWidth, 800);
 
-  // 打开面板：窗口位置、发给界面的数据
+  // 性能模式：只认四个值；自动档按硬件判断，用电池时省电
+  const perf = require('../app/main/perf');
+  assert.ok(fakeElectron.app.commandLine.switches['disable-features'].includes('SpareRendererForSitePerProcess'), 'unused Chromium features are turned off');
+  d = await call('settings:set', 'perfMode', 'turbo');
+  assert.strictEqual(d.settings.perfMode, 'auto', 'unknown perf modes fall back to auto');
+  d = await call('settings:set', 'perfMode', 'saver');
+  assert.strictEqual(d.settings.perfTier, 'saver');
+  d = await call('settings:set', 'perfMode', 'auto');
+  assert.ok(['high', 'balanced', 'saver'].includes(d.settings.perfTier));
+  assert.ok(/^自动：/.test(d.settings.perfNote));
+  fakeElectron.powerMonitor.battery = true;
+  fakeElectron.powerMonitor.handlers['on-battery']();
+  assert.strictEqual(perf.tier(), 'saver', 'auto saves power on battery');
+  fakeElectron.powerMonitor.handlers['on-ac']();
+  assert.strictEqual(perf._classify({ gpuDevice: [] }, { gpu_compositing: 'disabled_software' })[0], 'saver', 'no GPU acceleration → saver');
+  const oldBg = d.settings.bgMode;
+  await call('settings:set', 'perfMode', 'saver');
+  await call('settings:set', 'bgMode', 'live');
+  assert.strictEqual(await call('capture:source'), null, 'no live capture in saver mode');
+  await call('settings:set', 'bgMode', oldBg);
+  await call('settings:set', 'perfMode', 'auto');
+
+  // 打开面板：窗口位置、发给界面的数据；截图只把面板附近的一块交给界面
+  const crops = [];
+  const thumb = {
+    getSize: () => ({ width: 960, height: 540 }),
+    crop: (r) => { crops.push(r); return { toJPEG: () => Buffer.from('jpg') }; }
+  };
+  const realGetSources = fakeElectron.desktopCapturer.getSources;
+  fakeElectron.desktopCapturer.getSources = async () => [{ id: 's1', display_id: '1', thumbnail: thumb }];
   const panel = require('../app/main/window');
   await panel.showPanel();
+  fakeElectron.desktopCapturer.getSources = realGetSources;
+  assert.deepStrictEqual(crops[0], { x: 210, y: 110, width: 540, height: 390 }, 'only the area around the panel is sent');
+  const bg0 = sent.find((m) => m[0] === 'panel:bg')[1];
+  assert.deepStrictEqual([bg0.x, bg0.y, bg0.width, bg0.height], [420, 220, 1080, 780]);
+  assert.deepStrictEqual(bg0.screen, { x: 0, y: 0, width: 1920, height: 1080 });
+  await call('settings:set', 'panelWidth', 960);
+  const moved = sent.filter((m) => m[0] === 'panel:moved').pop();
+  assert.ok(moved && moved[2] && moved[2].width === 1240, 'resizing re-crops the background');
+  await call('settings:set', 'panelWidth', 800);
   const open = sent.find((m) => m[0] === 'panel:open');
   assert.ok(open, 'panel:open sent');
   assert.deepStrictEqual(open[2], { x: 560, y: 360, width: 800, height: 500 });

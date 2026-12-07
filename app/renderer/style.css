@@ -68,6 +68,9 @@ svg { display: block; flex-shrink: 0; }
   pointer-events: none;
   overflow: hidden;
 }
+/* 预先画好的背景（见 glass.js）：画好后不再实时算滤镜 */
+#panel-bg.baked { filter: none !important; background-image: none !important; }
+.bg-baked { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
 /* 实时渲染：屏幕画面的视频盖在静态截图上，第一帧到了再淡入 */
 .live-bg {
   position: absolute;
@@ -128,6 +131,8 @@ html.cleared body { opacity: 0; }
   -webkit-mask-composite: source-in;
   mask-composite: intersect;
 }
+/* 省电档：拖放提示层不再对后面做模糊 */
+html.perf-saver #panel.dropping::after { -webkit-backdrop-filter: none; backdrop-filter: none; background: rgb(var(--surface) / 0.85); }
 /* 截图晚到时，背景淡入 */
 #panel-bg.fade-in { animation: bg-in 0.22s ease-out; }
 @keyframes bg-in { from { opacity: 0; } to { opacity: 1; } }

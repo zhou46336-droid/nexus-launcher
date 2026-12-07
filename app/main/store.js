@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const ctx = require('./context');
 const config = require('./config');
+const perf = require('./perf');
 
 function initPaths() {
   const userDir = app.getPath('userData');
@@ -148,6 +149,9 @@ function buildData() {
       liveSupported: config.CAN_EXCLUDE_FROM_CAPTURE,
       liveFps: config.LIVE_FPS_CHOICES.includes(Number(s.liveFps)) ? Number(s.liveFps) : 60,
       liveFpsChoices: config.LIVE_FPS_CHOICES,
+      perfMode: perf.mode(),
+      perfTier: perf.tier(),
+      perfNote: perf.autoNote(),
       cols: columns()
     }
   };

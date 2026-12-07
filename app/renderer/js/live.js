@@ -19,11 +19,16 @@
   let lastMargin = 0;
   let streamFps = 0;       // 当前捕获用的帧数；设置里改了帧数就重新捕获
 
-  const wantedFps = () => Number((S.data.settings || {}).liveFps) || 60;
+  // 均衡档最多 60 帧
+  const wantedFps = () => {
+    const st = S.data.settings || {};
+    const fps = Number(st.liveFps) || 60;
+    return st.perfTier === 'balanced' ? Math.min(fps, 60) : fps;
+  };
 
   function wanted() {
     const st = S.data.settings || {};
-    return st.bgMode === 'live' && !!st.liveSupported && !!S.bg && !!S.panelRect &&
+    return st.bgMode === 'live' && !!st.liveSupported && st.perfTier !== 'saver' && !!S.bg && !!S.panelRect &&
       !document.documentElement.classList.contains('cleared');
   }
 
@@ -31,7 +36,7 @@
   function position(margin) {
     if (typeof margin === 'number') lastMargin = margin;
     if (!video || !S.bg || !S.panelRect) return;
-    const bg = S.bg;
+    const bg = S.bg.screen || S.bg; // 截图只是面板附近一块，视频要按整个屏幕摆
     const r = S.panelRect;
     video.style.left = (bg.x - r.x + lastMargin) + 'px';
     video.style.top = (bg.y - r.y + lastMargin) + 'px';
@@ -97,8 +102,9 @@
     try {
       const fps = wantedFps();
       // 一半分辨率：反正要模糊，看不出差别，捕获和滤镜的开销都小很多
-      const width = Math.max(320, Math.round(S.bg.width / 2));
-      const height = Math.max(200, Math.round(S.bg.height / 2));
+      const scr = S.bg.screen || S.bg;
+      const width = Math.max(320, Math.round(scr.width / 2));
+      const height = Math.max(200, Math.round(scr.height / 2));
       const s = await openStream(width, height, fps);
       if (my !== token || !wanted()) { s.getTracks().forEach((t) => t.stop()); return; }
       stream = s;
@@ -147,7 +153,7 @@
     } else {
       stop();
       // 切回静态后再切到实时，允许重新试一次
-      if ((S.data.settings || {}).bgMode !== 'live') failed = false;
+      if ((S.data.settings || {}).bgMode !== 'live' || (S.data.settings || {}).perfTier === 'saver') failed = false;
     }
   }
 
@@ -157,5 +163,5 @@
     failed = false;
   }
 
-  NL.live = { sync, stop, reset, position, isOn: () => !!(video && video.classList.contains('on')) };
+  NL.live = { sync, stop, reset, position, wanted, isOn: () => !!(video && video.classList.contains('on')) };
 })(window.NL);

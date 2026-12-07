@@ -7,7 +7,15 @@
 const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
-const { chromium } = require('playwright');
+const { chromium } = require('playwright-core');
+
+/* 用电脑上已有的浏览器跑测试，不用另外下载：
+   Windows 用系统自带的 Edge，其他系统用 Chrome；
+   也可以用环境变量 NL_BROWSER 指定浏览器程序的路径 */
+function launchOptions() {
+  if (process.env.NL_BROWSER) return { executablePath: process.env.NL_BROWSER };
+  return { channel: process.platform === 'win32' ? 'msedge' : 'chrome' };
+}
 
 const ROOT = path.join(__dirname, '..');
 const OUT = path.join(__dirname, 'out');
@@ -41,7 +49,7 @@ async function openPanel(page, extra) {
 
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
-  const browser = await chromium.launch();
+  const browser = await chromium.launch(launchOptions());
   const context = await browser.newContext({ viewport: { width: 840, height: 596 }, deviceScaleFactor: DOCS ? 2 : 1, bypassCSP: true });
   const page = await context.newPage();
   const errors = [];
@@ -95,6 +103,15 @@ async function openPanel(page, extra) {
   assert.strictEqual(await page.locator('.strip .tile').count(), 8);
   assert.strictEqual(await page.locator('.dot').count(), 2);
   assert.match(await page.locator('#panel-bg').evaluate((el) => el.style.filter), /url\("?#lg"?\)/, 'liquid glass filter applied');
+  // 静态背景：动画播完、空闲时预先画好，之后不再实时算滤镜；翻页不会让它重画
+  const isBaked = () => page.locator('#panel-bg').evaluate((el) => el.classList.contains('baked') && !!el.querySelector('canvas.bg-baked'));
+  await page.waitForTimeout(1200);
+  assert.ok(await isBaked(), 'static background is pre-rendered once idle');
+  await page.keyboard.press('PageDown');
+  await page.waitForTimeout(400);
+  await page.keyboard.press('PageUp');
+  await page.waitForTimeout(400);
+  assert.ok(await isBaked(), 'paging keeps the pre-rendered background');
   await shot('main');
   await docShot('main');
 
@@ -127,7 +144,20 @@ async function openPanel(page, extra) {
 
   // 5. 外观设置
   await page.click('text=外观');
-  assert.strictEqual(await page.locator('.set-row').count(), 8);
+  assert.strictEqual(await page.locator('.set-row').count(), 9);
+  // 性能模式：均衡时玻璃只算一次（#lg1），省电时关掉玻璃，回到自动恢复
+  const bgFilter = () => page.locator('#panel-bg').evaluate((el) => el.style.filter);
+  await page.click('.seg-btn:text-is("均衡")');
+  await page.waitForTimeout(100);
+  assert.match(await bgFilter(), /url\("?#lg1"?\)/, 'balanced uses the single-pass glass');
+  await page.click('.seg-btn:text-is("省电")');
+  await page.waitForTimeout(100);
+  assert.doesNotMatch(await bgFilter(), /#lg/, 'saver turns liquid glass off');
+  assert.ok(await page.evaluate(() => document.documentElement.classList.contains('perf-saver')));
+  await page.click('.seg-btn:text-is("自动")');
+  await page.waitForTimeout(100);
+  assert.match(await bgFilter(), /url\("?#lg"?\)/, 'auto (high) brings full glass back');
+  assert.match(await page.locator('.set-row', { hasText: '性能模式' }).innerText(), /自动：高画质/);
   // 配色：拼色圆，点了就换整套颜色
   const cssVar = (n) => page.evaluate((v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim(), n);
   assert.strictEqual(await page.locator('.swatch').count(), 2);
@@ -264,6 +294,7 @@ async function openPanel(page, extra) {
   await page.waitForTimeout(300);
   assert.strictEqual(await page.evaluate(() => document.documentElement.classList.contains('cleared')), true, 'cleared before hiding');
   assert.strictEqual(await page.evaluate(() => window.__cleared), 7, 'reports back after painting the cleared frame');
+  assert.strictEqual(await page.locator('#panel-bg').evaluate((el) => el.style.backgroundImage), '', 'background screenshot is released after hiding');
   await openPanel(page, { panelWidth: 720 });
   assert.strictEqual(await page.evaluate(() => document.documentElement.classList.contains('cleared')), false, 'visible again after reopening');
 

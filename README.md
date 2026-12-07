@@ -25,6 +25,7 @@
 - **文字光晕**：面板上的字边缘有一圈向外渐淡的黑色，面板调得很透明、壁纸很亮时也看得清；按钮、输入框这类自带底色的字不加。「外观 → 文字光晕」可以关掉。
 - **Google 风格配色**：底色和文字用 Google Material 3 的中性深灰；「外观 → 配色」里有 8 套仿 Android「壁纸与风格」的拼色主题（谷歌蓝、绿、黄、红等），每套包含主色、次要色、第三色，分别用在按钮、选中状态和提示上。
 - **动态壁纸实时背景**：外观设置里新增「实时背景」选项，用动态壁纸时，面板的玻璃背景可以跟着壁纸实时变化；刷新率可选 30 / 60 / 120 / 240 / 300 帧（240、300 需要高刷显示器，也更吃电脑性能）。
+- **性能模式**：「外观 → 性能模式」可选自动 / 高画质 / 均衡 / 省电。自动档按电脑配置选：独立显卡用高画质；核显用均衡（液态玻璃只算一次、不做色散，看起来几乎一样，显卡开销小很多；实时渲染最多 60 帧）；配置较低或用电池时用省电（关掉液态玻璃只留模糊，实时渲染改用静态截图）。
 - **导出高清图标**：右键应用 →「导出高清图标（给 Nexus 用）」，生成 256px 的 PNG 和 ICO，解决商店应用在停靠栏上发糊的问题。
 - **顺手的细节**：鼠标移到按钮和图标上有跟随指针的柔和高光；面板打开时从停靠栏方向轻轻弹出，关闭时缩小淡出；用滚轮、PageUp / PageDown 或点圆点翻页时，旧页向一侧滑出、新页从另一侧滑入，由显卡按显示器满帧播放（系统开了「减少动画」时改为淡入淡出）。
 - **键盘可用**：方向键在图标间移动，<kbd>PageUp</kbd> / <kbd>PageDown</kbd> 翻页，<kbd>F5</kbd> 刷新，<kbd>Delete</kbd> 移除。
@@ -37,7 +38,7 @@
 
 ## 下载安装
 
-1. 到 [Releases](../../releases/latest) 下载 `NexusLauncher-Setup-版本号.exe`（约 112 MB，已包含全部运行环境）。
+1. 到 [Releases](../../releases/latest) 下载 `NexusLauncher-Setup-版本号.exe`（约 107 MB，已包含全部运行环境）。
 2. 双击安装：不需要管理员权限，也不需要联网，装在 `%LOCALAPPDATA%\Programs\NexusLauncher`。
 3. 装好后会自动打开启动台；桌面和开始菜单里会出现「更多应用」，把它拖到 Nexus 等停靠栏上就能一键打开。
 
@@ -55,23 +56,24 @@
 
 **数据存在哪里？** `%APPDATA%\NexusLauncher`：`state.json` 是你的应用列表和设置，`icons3` 是图标缓存，`app.log` 是运行日志，`高清图标` 是导出的图标。
 
-**后台占多少资源？** 常驻内存约 100–200 MB（Electron 程序的正常水平），平时 CPU 几乎为 0；只有打开面板和定时扫描应用时会短暂工作。
+**后台占多少资源？** 常驻内存约 100–200 MB（Electron 程序的正常水平），平时 CPU 和显卡几乎为 0：面板收起后会释放背景截图、停止实时渲染，也不再后台定时扫描应用（开始菜单有变化时才扫；Store 应用在打开面板时顺带检查）。觉得显卡或耗电吃紧，可以在「外观 → 性能模式」里选「均衡」或「省电」。
 
 ## 从源码运行和构建
 
 需要 [Node.js](https://nodejs.org/) 18+。
 
 ```bash
-npm install              # 安装 Electron 和测试用的 Playwright
+npm install              # 安装 Electron 和测试用的 playwright-core
 npm start                # 以开发模式运行（改了 app/ 里的文件会自动重启）
 npm test                 # 主进程冒烟测试 + 界面测试
-npx playwright install chromium   # 第一次跑界面测试前需要
 ```
+
+界面测试直接用电脑上已有的浏览器，不用另外下载：Windows 用系统自带的 Edge，其他系统用 Chrome；也可以用环境变量 `NL_BROWSER` 指定浏览器程序的路径。
 
 打包安装程序需要 Python 3 和 [Go](https://go.dev/) 1.21+，在 Linux / macOS / WSL / Git Bash 下运行：
 
 ```bash
-scripts/fetch-electron.sh    # 下载 Electron Windows 运行时并校验 SHA256
+scripts/fetch-electron.sh    # 下载 Electron Windows 运行时并校验 SHA256，删掉用不到的语言包和文件
 scripts/build.sh             # 生成 build/NexusLauncher/ 和 dist/NexusLauncher-Setup-版本号.exe
 ```
 
@@ -93,6 +95,7 @@ app/                     程序本体（打包时放进 resources/app）
     actions.js             打开应用、以管理员运行、添加文件 / 网址
     system.js              托盘、快捷键、开机自启、快捷方式
     ipc.js                 界面可以调用的接口（含设置校验）
+    perf.js                性能模式（按显卡、内存、电池自动选画质档位）
     dev.js                 开发模式
   preload.js             界面和主进程之间的桥（contextBridge）
   renderer/              界面：index.html、style.css、js/
@@ -109,6 +112,7 @@ tools/make-icon.py       生成应用图标
 
 - **扫描应用**：PowerShell 的 `Get-StartApps` 列出开始菜单里的应用；图标通过 Windows 的 `IShellItemImageFactory` 取 96px 原生图标，取不到时用 Store 应用安装包里的图片或程序自带图标兜底。之后把图标四周的透明边裁掉，按形状算显示比例，让方形、圆形图标看起来一样大。
 - **液态玻璃**：打开面板前截一张面板后方的屏幕，在界面里用 SVG `feDisplacementMap` 扭曲。位移贴图按「凸面玻璃 + 斯涅尔定律（折射率 1.5）」逐像素计算，面板中间不动、边缘折射最强；红绿蓝三个通道的偏移量略有差别，形成轻微色散。思路参考了 [kube.io 的 Liquid Glass 文章](https://kube.io/blog/liquid-glass-css-svg) 和 [liquid-glass-react](https://github.com/rdev/liquid-glass-react)（MIT），代码是重新写的。
+- **省资源**：截图只把面板四周一块编码后交给界面（改宽度 / 高度时从同一张截图重新裁），面板收起后主进程和界面都不再留着截图。静态截图模式下，面板弹出动画播完后会在空闲时把「模糊 + 液态玻璃」按同样的滤镜在画布上画一次，之后翻页、悬停时显卡不用再算滤镜。启动时关掉了用不到的 Chromium 功能（备用渲染进程、媒体键监听）。打包时删掉了软件 Vulkan、d3dcompiler（Windows 10 自带）和 15MB 的 Chromium 许可声明（换成 `LICENSES.chromium.txt`，里面有官方发布包的下载地址）。
 - **圆角**：用 CSS `corner-shape: squircle` 做 iOS 那种连续曲率圆角，按钮类统一为胶囊形。
 - **安全**：界面运行在沙盒里（`contextIsolation`、`sandbox`、CSP），不能直接访问系统；界面只把应用的 key 交给主进程，打开什么由主进程决定；添加网址只接受 http / https；设置值都会校验范围。
 - **安装程序**：Go 标准库写成，把整个程序目录压缩后嵌进 exe；装到当前用户目录，在「设置 → 应用」里登记卸载入口。

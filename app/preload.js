@@ -23,7 +23,7 @@ contextBridge.exposeInMainWorld('launcher', {
   log: (msg) => ipcRenderer.send('ui:log', String(msg)),
   pathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch (_) { return ''; } },
   setSetting: (key, value) => ipcRenderer.invoke('settings:set', key, value),
-  onMoved: (cb) => ipcRenderer.on('panel:moved', (_e, rect) => cb(rect)),
+  onMoved: (cb) => ipcRenderer.on('panel:moved', (_e, rect, bg) => cb(rect, bg)),
   getCatalog: () => ipcRenderer.invoke('catalog:get'),
   captureSource: () => ipcRenderer.invoke('capture:source'),
   onOpen: (cb) => ipcRenderer.on('panel:open', (_e, data, rect, opts) => cb(data, rect, opts)),

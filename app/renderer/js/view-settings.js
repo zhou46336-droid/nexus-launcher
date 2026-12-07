@@ -144,6 +144,29 @@
     return r;
   }
 
+  // 性能模式：自动按电脑配置和是否用电池选档位，也可以手动指定
+  function perfRow() {
+    const st = S.data.settings;
+    const mode = st.perfMode || 'auto';
+    const seg = h('div', { class: 'seg', role: 'group', 'aria-label': '性能模式' });
+    for (const [label, v, tip] of [
+      ['自动', 'auto', '按电脑配置自动选；用电池时自动省电'],
+      ['高画质', 'high', '效果全开'],
+      ['均衡', 'balanced', '液态玻璃只算一次、不做色散，看起来几乎一样，显卡开销小很多；实时渲染最多 60 帧'],
+      ['省电', 'saver', '关掉液态玻璃只留模糊，实时渲染改用静态截图']
+    ]) {
+      const on = v === mode;
+      seg.append(h('button', {
+        class: 'seg-btn' + (on ? ' on' : ''),
+        'aria-pressed': on ? 'true' : 'false',
+        title: tip,
+        onclick: () => { if (!on) sendSetting('perfMode', v, true); }
+      }, label));
+    }
+    const note = mode === 'auto' ? (st.perfNote || '自动') : '显卡和电量占用的取舍';
+    return row('性能模式', note, h('div', { class: 'set-ctl' }, seg), h('span', { class: 'set-val', text: '' }));
+  }
+
   // 配色方案：仿 Android「壁纸与风格」的拼色圆，上半主色、左下次要色、右下第三色
   function schemeRow() {
     const st = S.data.settings;
@@ -177,6 +200,7 @@
     body.append(glassRow());
     body.append(textHaloRow());
     body.append(bgModeRow());
+    body.append(perfRow());
     body.append(widthRow());
     body.append(schemeRow());
     frag.append(body);

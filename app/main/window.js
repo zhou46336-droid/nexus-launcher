@@ -7,12 +7,14 @@ const config = require('./config');
 const store = require('./store');
 const scanner = require('./scanner');
 const autohide = require('./autohide');
+const perf = require('./perf');
 const { diag } = require('./log');
 
 let currentDisplay = null;
 let openSeq = 0;           // 每次打开面板的编号：晚到的截图只认最近一次打开
 let hideToken = 0;
 let pendingHide = null;    // 正在收起：等界面把自己变透明
+let shot = null;           // 这次打开截到的整屏画面，只在面板开着时留着（改宽度 / 高度时从里面重新裁）
 
 const CAN_EXCLUDE_FROM_CAPTURE = config.CAN_EXCLUDE_FROM_CAPTURE;
 // 截图最多等这么久；偶尔系统截图接口卡住时，不能让面板跟着打不开
@@ -89,7 +91,10 @@ function positionWindow(keepDisplay) {
   return { display, panelRect };
 }
 
-// 打开前截取面板后方的画面（壁纸或窗口），交给界面做模糊和液态玻璃背景
+// 截图只把面板四周这么大的一块（CSS 像素）交给界面：够模糊调到最强时用（见 glass.js 的 bgMargin）
+const SHOT_MARGIN = 140;
+
+// 打开前截取面板后方的画面（壁纸或窗口），留着整屏的图，交给界面的只是面板附近那一块
 async function captureBehind(display) {
   try {
     const db = display.bounds;
@@ -103,14 +108,36 @@ async function captureBehind(display) {
     const img = src.thumbnail;
     const size = img.getSize();
     if (!size.width || !size.height) return null;
-    return {
-      url: 'data:image/jpeg;base64,' + img.toJPEG(80).toString('base64'),
-      x: db.x, y: db.y, width: db.width, height: db.height
-    };
+    return { img, db };
   } catch (e) {
     diag('capture failed: ' + (e && e.message));
     return null;
   }
+}
+
+/* 从整屏截图里裁出面板附近的一块，编码成 JPEG 交给界面。
+   比传整屏省掉大部分编码、传输和界面里解码后的内存。
+   x/y/width/height 是这一块在屏幕上的位置（CSS 像素），screen 是整个屏幕（实时渲染摆放视频用） */
+function cropShot(s, panelRect) {
+  if (!s || !panelRect) return null;
+  const { img, db } = s;
+  const size = img.getSize();
+  const k = size.width / db.width;
+  const left = Math.max(db.x, panelRect.x - SHOT_MARGIN);
+  const top = Math.max(db.y, panelRect.y - SHOT_MARGIN);
+  const right = Math.min(db.x + db.width, panelRect.x + panelRect.width + SHOT_MARGIN);
+  const bottom = Math.min(db.y + db.height, panelRect.y + panelRect.height + SHOT_MARGIN);
+  const x = Math.max(0, Math.floor((left - db.x) * k));
+  const y = Math.max(0, Math.floor((top - db.y) * k));
+  const width = Math.min(size.width - x, Math.ceil((right - db.x) * k) - x);
+  const height = Math.min(size.height - y, Math.ceil((bottom - db.y) * k) - y);
+  if (width <= 0 || height <= 0) return null;
+  const part = img.crop({ x, y, width, height });
+  return {
+    url: 'data:image/jpeg;base64,' + part.toJPEG(80).toString('base64'),
+    x: db.x + x / k, y: db.y + y / k, width: width / k, height: height / k,
+    screen: { x: db.x, y: db.y, width: db.width, height: db.height }
+  };
 }
 
 function withTimeout(promise, ms) {
@@ -130,6 +157,7 @@ async function showPanel(extra) {
   if (!win) return;
   if (pendingHide) { clearTimeout(pendingHide.timer); pendingHide = null; }
   const seq = ++openSeq;
+  shot = null;
   const t0 = Date.now();
   const { display, panelRect } = positionWindow();
   const data = store.buildData();
@@ -145,7 +173,9 @@ async function showPanel(extra) {
   win.moveTop();
   win.focus();
 
-  const bg = await withTimeout(captureBehind(display), CAPTURE_TIMEOUT_MS);
+  const full = await withTimeout(captureBehind(display), CAPTURE_TIMEOUT_MS);
+  if (full && seq === openSeq) shot = full;
+  const bg = full && seq === openSeq ? cropShot(full, panelRect) : null;
   // 实时渲染时面板开着就一直排除在录屏之外，否则截完图就恢复
   if (CAN_EXCLUDE_FROM_CAPTURE && seq === openSeq && !liveMode()) { try { win.setContentProtection(false); } catch (_) {} }
   if (ctx.dev) diag('open capture=' + (Date.now() - t0) + 'ms bg=' + (bg ? bg.width + 'x' + bg.height : 'none') + ' scale=' + display.scaleFactor);
@@ -183,6 +213,7 @@ function finishHide(token) {
   pendingHide = null;
   clearTimeout(p.timer);
   if (openSeq === p.seq && ctx.win && ctx.win.isVisible()) {
+    shot = null; // 收起后不留截图
     ctx.win.hide();
     if (CAN_EXCLUDE_FROM_CAPTURE) { try { ctx.win.setContentProtection(false); } catch (_) {} }
   }
@@ -191,7 +222,7 @@ function finishHide(token) {
 /* ---------- 实时渲染 ---------- */
 
 function liveMode() {
-  return CAN_EXCLUDE_FROM_CAPTURE && ctx.state && ctx.state.settings.bgMode === 'live';
+  return CAN_EXCLUDE_FROM_CAPTURE && ctx.state && ctx.state.settings.bgMode === 'live' && perf.tier() !== 'saver';
 }
 
 // 设置里切换了背景渲染方式：面板开着时立刻调整「排除在录屏之外」
@@ -227,7 +258,8 @@ function toggle() {
 function reposition() {
   if (!ctx.win || !ctx.win.isVisible()) return;
   const { panelRect } = positionWindow(true);
-  ctx.win.webContents.send('panel:moved', panelRect);
+  // 面板挪了位置：从这次的截图里按新位置重新裁一块背景
+  ctx.win.webContents.send('panel:moved', panelRect, shot ? cropShot(shot, panelRect) : null);
 }
 
 module.exports = { createWindow, showPanel, hidePanel, toggle, reposition, notify, isShown, applyBgMode, captureSourceId };

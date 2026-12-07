@@ -12,6 +12,8 @@
   const { S, panel, panelBg, uiLog } = NL;
 
   const lgMap = document.getElementById('lg-map');
+  const lg1Map = document.getElementById('lg1-map');
+  const lg1 = document.getElementById('lg1-d');
   const lgR = document.getElementById('lg-r');
   const lgG = document.getElementById('lg-g');
   const lgB = document.getElementById('lg-b');
@@ -19,7 +21,10 @@
   function applyLook() {
     const st = S.data.settings || {};
     const blur = Number(st.blur) || 0;
-    const glass = st.glass !== false;
+    // 性能模式（主进程算好的实际档位）：省电时不开液态玻璃，均衡时玻璃只算一次（不做色散）
+    const tier = st.perfTier || 'high';
+    const glass = st.glass !== false && tier !== 'saver';
+    document.documentElement.classList.toggle('perf-saver', tier === 'saver');
     panel.style.setProperty('--alpha', String(typeof st.panelAlpha === 'number' ? st.panelAlpha : 0.6));
     panel.style.setProperty('--blur', blur + 'px');
     // 配色方案：主色 / 次要色 / 第三色 / 主色按钮上的文字
@@ -46,9 +51,10 @@
       lgR.setAttribute('scale', sc.toFixed(1));
       lgG.setAttribute('scale', (sc * 0.92).toFixed(1));
       lgB.setAttribute('scale', (sc * 0.84).toFixed(1));
+      lg1.setAttribute('scale', (sc * 0.92).toFixed(1));
       // 玻璃会让背后的颜色更鲜一点
       panelBg.style.filter = glass && hasBg
-        ? 'blur(' + blur + 'px) url(#lg) saturate(1.6) brightness(1.06)'
+        ? 'blur(' + blur + 'px) url(#' + (tier === 'high' ? 'lg' : 'lg1') + ') saturate(1.6) brightness(1.06)'
         : 'blur(' + blur + 'px)';
       positionBg();
     } catch (e) {
@@ -157,16 +163,18 @@
 
   function updateGlassMap() {
     const st = S.data.settings || {};
-    if (st.glass === false || !S.bg || !S.panelRect) return;
+    if (st.glass === false || st.perfTier === 'saver' || !S.bg || !S.panelRect) return;
     const w = Number(st.panelWidth) || S.panelRect.width || 800;
     const hgt = S.panelRect.height || 500;
     const url = glassMapUrl(w, hgt);
-    if (lgMap.getAttribute('href') !== url) lgMap.setAttribute('href', url);
     const M = bgMargin();
-    lgMap.setAttribute('x', String(M));
-    lgMap.setAttribute('y', String(M));
-    lgMap.setAttribute('width', String(w));
-    lgMap.setAttribute('height', String(hgt));
+    for (const m of [lgMap, lg1Map]) {
+      if (m.getAttribute('href') !== url) m.setAttribute('href', url);
+      m.setAttribute('x', String(M));
+      m.setAttribute('y', String(M));
+      m.setAttribute('width', String(w));
+      m.setAttribute('height', String(hgt));
+    }
   }
 
   function positionBg() {
@@ -186,6 +194,74 @@
     panelBg.style.backgroundPosition = (bg.x - r.x + M) + 'px ' + (bg.y - r.y + M) + 'px';
     if (NL.live) NL.live.position(M);
     updateGlassMap();
+    scheduleBake();
+  }
+
+  /* ---------- 预先画好的背景 ----------
+     静态截图模式下，背景不会再变：面板显示出来、动画播完后，空闲时把「模糊 + 液态玻璃」
+     按同样的滤镜在画布上画一次，之后就显示这张画好的图，打开以后的翻页、悬停时显卡不用再算滤镜。
+     画好前（以及拖滑杆调外观的时候）照常用 CSS 滤镜实时算，看起来没有区别。
+     实时渲染时背景一直在变，不预先画。 */
+  const BAKE_DELAY_MS = 600;  // 等弹出动画（0.34 秒）播完再画，不和动画抢时间
+  let baked = null;
+  let bakedKey = '';
+  let bakeTimer = 0;
+  let bakeSeq = 0;
+
+  function bakeKey() {
+    const s = panelBg.style;
+    return [S.bg && S.bg.url ? S.bg.url.length + ':' + S.bg.url.slice(-32) : '', s.filter, s.width, s.height,
+      s.backgroundPosition, s.backgroundSize, lgMap.getAttribute('href') ? lgMap.getAttribute('href').length : 0].join('|');
+  }
+
+  function unbake() {
+    clearTimeout(bakeTimer);
+    bakeSeq++;
+    bakedKey = '';
+    if (baked) { baked.remove(); baked = null; }
+    panelBg.classList.remove('baked');
+  }
+
+  function scheduleBake() {
+    const ok = S.bg && S.bg.url && panelBg.style.display !== 'none' && panelBg.style.filter && !(NL.live && NL.live.wanted());
+    if (!ok) { unbake(); return; }
+    const key = bakeKey();
+    if (key === bakedKey && (baked || bakeTimer)) return; // 没变（比如只是翻页重绘）：留着画好的图
+    unbake();
+    bakedKey = key;
+    const my = bakeSeq;
+    const run = () => { if (my === bakeSeq) bake(my, key).catch((e) => uiLog('bake: ' + (e && e.message))); };
+    bakeTimer = setTimeout(() => {
+      bakeTimer = 0;
+      if (window.requestIdleCallback) requestIdleCallback(run, { timeout: 1000 });
+      else run();
+    }, BAKE_DELAY_MS);
+  }
+
+  async function bake(my, key) {
+    if (!S.bg || !S.bg.url) return; // 期间面板已经收起或重新打开
+    const img = new Image();
+    img.src = S.bg.url;
+    await img.decode();
+    if (my !== bakeSeq || !S.bg || key !== bakeKey()) return;
+    const s = panelBg.style;
+    const w = panelBg.offsetWidth;
+    const hh = panelBg.offsetHeight;
+    if (!w || !hh) return;
+    const [px, py] = s.backgroundPosition.split(' ').map(parseFloat);
+    const [sw, sh] = s.backgroundSize.split(' ').map(parseFloat);
+    // 按 CSS 像素大小画（反正是模糊过的背景），高分屏上和实时滤镜也看不出差别
+    const c = document.createElement('canvas');
+    c.className = 'bg-baked';
+    c.width = w;
+    c.height = hh;
+    const g = c.getContext('2d');
+    g.filter = s.filter;
+    g.drawImage(img, px || 0, py || 0, sw || img.width, sh || img.height);
+    if (my !== bakeSeq) return;
+    baked = c;
+    panelBg.append(c);
+    panelBg.classList.add('baked');
   }
 
   Object.assign(NL, { applyLook, positionBg });

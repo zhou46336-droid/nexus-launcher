@@ -15,6 +15,7 @@
      actions.js      打开应用、添加文件 / 网址
      system.js       托盘、快捷键、开机自启、快捷方式
      ipc.js          界面可以调用的接口
+     perf.js         性能模式（按配置 / 电池自动选画质档位）
      dev.js          开发模式 */
 const { app, Menu, globalShortcut } = require('electron');
 const fs = require('fs');
@@ -28,10 +29,14 @@ const system = require('./system');
 const ipc = require('./ipc');
 const dev = require('./dev');
 const actions = require('./actions');
+const perf = require('./perf');
 const { handleExportRequests } = require('./export-icon');
 const { log, diag } = require('./log');
 
 app.setName(config.APP_NAME);
+// 关掉用不到的 Chromium 功能，减少后台常驻：
+//   备用渲染进程（只有一个窗口，用不上）、媒体键监听和媒体会话（不播放音视频）
+app.commandLine.appendSwitch('disable-features', 'SpareRendererForSitePerProcess,HardwareMediaKeyHandling,MediaSessionService');
 app.setAppUserModelId(config.AUMID);
 
 const startHidden = process.argv.includes('--hidden');
@@ -78,6 +83,8 @@ function init() {
   system.applyAutostart();
   system.ensureShortcuts();
   scanner.watchStartMenu();
+  // 性能模式的自动档位（检测显卡、跟踪电池）：档位变了，开着的面板立刻跟着调整
+  perf.init(() => { panel.applyBgMode(); if (panel.isShown()) store.pushData(); });
   if (ctx.dev) {
     dev.watchForUpdates();
     diag('start v' + app.getVersion());

@@ -120,7 +120,12 @@
 
   /* ---------- 与主进程同步 ---------- */
 
-  api.onMoved((rect) => { S.panelRect = rect; NL.positionBg(); });
+  // 面板挪了位置（改了宽度 / 离底部距离）：主进程会按新位置重新裁一块背景截图
+  api.onMoved((rect, bg) => {
+    S.panelRect = rect;
+    if (bg && S.bg) S.bg = bg;
+    NL.positionBg();
+  });
 
   // 显示面板（播放弹出动画）
   function reveal() {
@@ -180,6 +185,10 @@
     S.revealed = false;
     const finish = () => {
       NL.live.stop();
+      // 收起后不再留着背景截图和添加页的图标，下次打开会重新截图、重新取
+      S.bg = null;
+      S.catalogIcons = null;
+      NL.positionBg();
       root.classList.remove('closing');
       panel.classList.remove('closing');
       root.classList.add('cleared');

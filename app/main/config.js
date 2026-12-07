@@ -40,7 +40,8 @@ const DEFAULT_LOOK = {
   scheme: 'blue', glass: true, glassStrength: 40,
   textHalo: true,           // 文字光晕：字边缘一圈向外渐淡的黑色，透明度高时也看得清
   bgMode: 'static',         // 背景渲染：static 打开时截一张图；live 面板开着时实时捕获后面的画面
-  liveFps: 60               // 实时渲染的刷新率（帧/秒），只能是 LIVE_FPS_CHOICES 里的值
+  liveFps: 60,              // 实时渲染的刷新率（帧/秒），只能是 LIVE_FPS_CHOICES 里的值
+  perfMode: 'auto'          // 性能模式：auto | high | balanced | saver（见 perf.js）
 };
 
 module.exports = {
@@ -82,8 +83,7 @@ module.exports = {
   SYS_DIRS: /\\(administrative tools|accessibility|maintenance|startup|system tools|windows powershell)\\/i,
   SELF: /nexuslauncher/i,
 
-  // 打开面板时，距离上次扫描超过这么久才顺带再扫一次（平时靠监听开始菜单变化）
-  RESCAN_ON_OPEN_MS: 10 * 60 * 1000,
-  // Microsoft Store 应用不在开始菜单文件夹里，定时检查一次
-  RESCAN_INTERVAL_MS: 30 * 60 * 1000
+  // 打开面板时，距离上次扫描超过这么久才顺带再扫一次（平时靠监听开始菜单变化；
+  // Microsoft Store 应用不在开始菜单文件夹里，也靠这个发现，后台不再定时扫描）
+  RESCAN_ON_OPEN_MS: 10 * 60 * 1000
 };
